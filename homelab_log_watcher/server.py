@@ -49,13 +49,14 @@ DOCS_HTML = """<!doctype html>
         <tr><td><code>GET</code></td><td><code>/health</code></td><td>Returns <code>{"ok": true}</code> when the server is reachable.</td></tr>
         <tr><td><code>GET</code></td><td><code>/docs</code></td><td>Returns this HTML reference.</td></tr>
         <tr><td><code>GET</code></td><td><code>/openapi.json</code></td><td>Returns the OpenAPI 3.1 schema for this service.</td></tr>
-        <tr><td><code>GET</code></td><td><code>/v1/suppress</code></td><td>Creates a temporary suppression rule for phone alert actions.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/v1/suppress</code></td><td>Creates a temporary suppression rule for phone alert actions.</td></tr>
       </tbody>
     </table>
 
     <h2>Suppression Actions</h2>
-    <p><code>/v1/suppress</code> requires the query parameter <code>token</code>. When <code>LOG_WATCHER_ACTION_TOKEN</code> is unset the endpoint returns <code>503</code>. When the token is missing or wrong it returns <code>401</code>.</p>
-    <p>Supported <code>scope</code> values are <code>global</code>, <code>container</code>, <code>fingerprint</code>, and <code>pattern</code>. Additional query parameters depend on scope:</p>
+    <p><code>POST /v1/suppress</code> accepts the action token in the <code>Authorization: Bearer</code> header, the <code>X-Log-Watcher-Action-Token</code> header, or a JSON or form <code>token</code> field. A <code>token</code> query parameter is rejected. When <code>LOG_WATCHER_ACTION_TOKEN</code> is unset the endpoint returns <code>503</code>. When the token is missing or wrong it returns <code>401</code>.</p>
+    <p><code>GET /v1/suppress</code> returns the phone snooze page. That page reads the token from the URL fragment and posts it. The fragment is not sent to the server on the GET.</p>
+    <p>Supported <code>scope</code> values are <code>global</code>, <code>container</code>, <code>fingerprint</code>, and <code>pattern</code>. Scope fields may be query parameters or body fields:</p>
     <ul>
       <li><code>container</code>: requires <code>container</code></li>
       <li><code>fingerprint</code>: requires <code>fingerprint</code></li>
@@ -66,6 +67,92 @@ DOCS_HTML = """<!doctype html>
   </body>
 </html>
 """
+
+SUPPRESS_PAGE_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Snooze log watcher</title>
+  </head>
+  <body>
+    <p id="status">Sending snooze.</p>
+    <script>
+      const status = document.getElementById("status");
+      const hash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : "";
+      const fragment = new URLSearchParams(hash);
+      const query = new URLSearchParams(window.location.search);
+      const token = fragment.get("token") || "";
+      if (window.history.replaceState) {
+        const next = window.location.pathname + window.location.search;
+        window.history.replaceState(null, "", next);
+      }
+      if (!token) {
+        status.textContent = "Missing action token.";
+      } else {
+        const body = {token: token};
+        for (const key of ["scope", "container", "fingerprint", "pattern", "minutes"]) {
+          const value = query.get(key);
+          if (value) {
+            body[key] = value;
+          }
+        }
+        fetch(window.location.pathname, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(body),
+        }).then(function (response) {
+          status.textContent = response.ok ? "Snooze saved." : "Snooze failed.";
+        }).catch(function () {
+          status.textContent = "Snooze failed.";
+        });
+      }
+    </script>
+  </body>
+</html>
+"""
+
+SUPPRESS_FIELD_PARAMETERS: list[dict[str, Any]] = [
+    {
+        "name": "scope",
+        "in": "query",
+        "required": False,
+        "schema": {
+            "type": "string",
+            "enum": ["container", "fingerprint", "global", "pattern"],
+        },
+        "description": "Suppression scope. May also be sent in the POST body.",
+    },
+    {
+        "name": "container",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string"},
+        "description": "Required when scope=container. May also be sent in the POST body.",
+    },
+    {
+        "name": "fingerprint",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string"},
+        "description": "Required when scope=fingerprint. May also be sent in the POST body.",
+    },
+    {
+        "name": "pattern",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string"},
+        "description": "Required when scope=pattern. May also be sent in the POST body.",
+    },
+    {
+        "name": "minutes",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "integer", "minimum": 0},
+        "description": "Optional duration. Invalid values fall back to the configured default.",
+    },
+]
 
 OPENAPI_SCHEMA: dict[str, Any] = {
     "openapi": "3.1.0",
@@ -122,58 +209,55 @@ OPENAPI_SCHEMA: dict[str, Any] = {
         },
         "/v1/suppress": {
             "get": {
-                "summary": "Create a temporary suppression rule",
+                "summary": "Open the phone snooze page",
                 "description": (
-                    "This endpoint is intended for Home Assistant mobile action links. "
-                    "It requires the action token in the query string."
+                    "Returns HTML that posts the action token from the URL fragment. "
+                    "A token query parameter is rejected and does not create a suppression."
                 ),
-                "security": [{"ActionToken": []}],
-                "parameters": [
-                    {
-                        "name": "token",
-                        "in": "query",
-                        "required": True,
-                        "schema": {"type": "string"},
-                        "description": "Action token configured by LOG_WATCHER_ACTION_TOKEN.",
+                "parameters": SUPPRESS_FIELD_PARAMETERS,
+                "responses": {
+                    "200": {
+                        "description": "Snooze page",
+                        "content": {"text/html": {"schema": {"type": "string"}}},
                     },
-                    {
-                        "name": "scope",
-                        "in": "query",
-                        "required": True,
-                        "schema": {
-                            "type": "string",
-                            "enum": ["container", "fingerprint", "global", "pattern"],
+                    "401": {
+                        "description": "The token was sent in the query string",
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                            }
                         },
                     },
-                    {
-                        "name": "container",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string"},
-                        "description": "Required when scope=container.",
+                    "503": {
+                        "description": "Suppression actions are disabled because no action token is configured",
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                            }
+                        },
                     },
-                    {
-                        "name": "fingerprint",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string"},
-                        "description": "Required when scope=fingerprint.",
+                },
+            },
+            "post": {
+                "summary": "Create a temporary suppression rule",
+                "description": (
+                    "Accepts the action token in the Authorization bearer header, "
+                    "the X-Log-Watcher-Action-Token header, or the request body. "
+                    "A token query parameter is rejected."
+                ),
+                "security": [{"BearerAuth": []}, {"ActionTokenHeader": []}],
+                "parameters": SUPPRESS_FIELD_PARAMETERS,
+                "requestBody": {
+                    "required": False,
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/SuppressionRequest"}
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {"$ref": "#/components/schemas/SuppressionRequest"}
+                        },
                     },
-                    {
-                        "name": "pattern",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "string"},
-                        "description": "Required when scope=pattern.",
-                    },
-                    {
-                        "name": "minutes",
-                        "in": "query",
-                        "required": False,
-                        "schema": {"type": "integer", "minimum": 0},
-                        "description": "Optional suppression duration. Invalid values fall back to the configured default.",
-                    },
-                ],
+                },
                 "responses": {
                     "200": {
                         "description": "Suppression created",
@@ -192,7 +276,7 @@ OPENAPI_SCHEMA: dict[str, Any] = {
                         },
                     },
                     "401": {
-                        "description": "Missing or invalid action token",
+                        "description": "Missing or invalid action token, or token sent in the query string",
                         "content": {
                             "application/json": {
                                 "schema": {"$ref": "#/components/schemas/ErrorResponse"}
@@ -208,17 +292,22 @@ OPENAPI_SCHEMA: dict[str, Any] = {
                         },
                     },
                 },
-            }
+            },
         },
     },
     "components": {
         "securitySchemes": {
-            "ActionToken": {
+            "BearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Action token configured by LOG_WATCHER_ACTION_TOKEN.",
+            },
+            "ActionTokenHeader": {
                 "type": "apiKey",
-                "in": "query",
-                "name": "token",
-                "description": "Shared secret used by Home Assistant action links.",
-            }
+                "in": "header",
+                "name": "X-Log-Watcher-Action-Token",
+                "description": "Action token configured by LOG_WATCHER_ACTION_TOKEN.",
+            },
         },
         "schemas": {
             "ErrorResponse": {
@@ -237,6 +326,21 @@ OPENAPI_SCHEMA: dict[str, Any] = {
                     "expires_at": {"type": "string", "format": "date-time"},
                 },
                 "required": ["scope", "expires_at"],
+                "additionalProperties": False,
+            },
+            "SuppressionRequest": {
+                "type": "object",
+                "properties": {
+                    "token": {"type": "string"},
+                    "scope": {
+                        "type": "string",
+                        "enum": ["container", "fingerprint", "global", "pattern"],
+                    },
+                    "container": {"type": "string"},
+                    "fingerprint": {"type": "string"},
+                    "pattern": {"type": "string"},
+                    "minutes": {"type": "integer", "minimum": 0},
+                },
                 "additionalProperties": False,
             },
             "SuppressionCreated": {
@@ -294,7 +398,16 @@ class SuppressionServer:
                 if parsed.path != "/v1/suppress":
                     write_json(self, HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
+                self._open_suppress_page(parsed.query)
 
+            def do_POST(self) -> None:
+                parsed = urlsplit(self.path)
+                if parsed.path != "/v1/suppress":
+                    write_json(self, HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+                query = parse_qs(parsed.query)
+                if query_token_rejected(self, query):
+                    return
                 if not config.action_token:
                     write_json(
                         self,
@@ -302,19 +415,22 @@ class SuppressionServer:
                         {"error": "suppression actions are disabled"},
                     )
                     return
-
-                params = parse_qs(parsed.query)
-                token = first(params, "token")
-                if not token or not hmac.compare_digest(token, config.action_token):
+                try:
+                    body_fields, body_token = read_suppress_body(self)
+                except ValueError:
+                    write_json(self, HTTPStatus.BAD_REQUEST, {"error": "invalid body"})
+                    return
+                presented = presented_token(self, body_token)
+                if presented is None or not hmac.compare_digest(presented, config.action_token):
                     write_json(self, HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                     return
-
-                scope = first(params, "scope")
-                container = first(params, "container")
-                fingerprint_value = first(params, "fingerprint")
-                pattern = first(params, "pattern")
-                minutes = parse_minutes(first(params, "minutes"), config.mute_minutes)
-
+                scope = field_value(query, body_fields, "scope")
+                container = field_value(query, body_fields, "container")
+                fingerprint_value = field_value(query, body_fields, "fingerprint")
+                pattern = field_value(query, body_fields, "pattern")
+                minutes = parse_minutes(
+                    field_value(query, body_fields, "minutes"), config.mute_minutes
+                )
                 if scope == "container" and not container:
                     write_json(self, HTTPStatus.BAD_REQUEST, {"error": "container is required"})
                     return
@@ -327,7 +443,6 @@ class SuppressionServer:
                 if scope not in {"container", "fingerprint", "global", "pattern"}:
                     write_json(self, HTTPStatus.BAD_REQUEST, {"error": "unsupported scope"})
                     return
-
                 payload = state.add_suppression(
                     scope=scope,
                     now=datetime.now(UTC),
@@ -338,10 +453,118 @@ class SuppressionServer:
                 )
                 write_json(self, HTTPStatus.OK, {"ok": True, "suppression": payload})
 
+            def _open_suppress_page(self, query_text: str) -> None:
+                query = parse_qs(query_text)
+                if query_token_rejected(self, query):
+                    return
+                if not config.action_token:
+                    write_json(
+                        self,
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "suppression actions are disabled"},
+                    )
+                    return
+                write_text(self, HTTPStatus.OK, SUPPRESS_PAGE_HTML, "text/html; charset=utf-8")
+
             def log_message(self, format: str, *args: Any) -> None:
                 LOGGER.debug(format, *args)
 
         return Handler
+
+
+MAX_SUPPRESS_BODY_BYTES = 65536
+QUERY_TOKEN_ERROR = "token must be sent in a header or request body"
+SUPPRESS_FIELDS = ("scope", "container", "fingerprint", "pattern", "minutes")
+
+
+def query_token_rejected(handler: BaseHTTPRequestHandler, query: dict[str, list[str]]) -> bool:
+    if "token" not in query:
+        return False
+    discard_request_body(handler)
+    write_json(handler, HTTPStatus.UNAUTHORIZED, {"error": QUERY_TOKEN_ERROR})
+    return True
+
+
+def discard_request_body(handler: BaseHTTPRequestHandler) -> None:
+    raw_length = handler.headers.get("Content-Length")
+    if raw_length is None or not raw_length.strip():
+        return
+    try:
+        length = int(raw_length)
+    except ValueError:
+        return
+    if 0 < length <= MAX_SUPPRESS_BODY_BYTES:
+        handler.rfile.read(length)
+
+
+def presented_token(handler: BaseHTTPRequestHandler, body_token: str | None) -> str | None:
+    found: list[str] = []
+    header = handler.headers.get("X-Log-Watcher-Action-Token")
+    if header is not None and header.strip():
+        found.append(header.strip())
+    authorization = handler.headers.get("Authorization")
+    if authorization is not None and authorization.strip():
+        scheme, _, value = authorization.strip().partition(" ")
+        if scheme.lower() == "bearer" and value.strip():
+            found.append(value.strip())
+        else:
+            found.append("")
+    if body_token:
+        found.append(body_token)
+    if not found or any(item != found[0] for item in found):
+        return None
+    return found[0] or None
+
+
+def read_suppress_body(handler: BaseHTTPRequestHandler) -> tuple[dict[str, str], str | None]:
+    raw_length = handler.headers.get("Content-Length")
+    if raw_length is None or not raw_length.strip():
+        return {}, None
+    try:
+        length = int(raw_length)
+    except ValueError as exc:
+        raise ValueError("invalid content length") from exc
+    if length < 0 or length > MAX_SUPPRESS_BODY_BYTES:
+        raise ValueError("invalid content length")
+    if length == 0:
+        return {}, None
+    raw = handler.rfile.read(length)
+    content_type = handler.headers.get_content_type()
+    if content_type == "application/json":
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("invalid json") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("json object required")
+        token = payload.get("token")
+        token_text = token.strip() if isinstance(token, str) else None
+        fields: dict[str, str] = {}
+        for key in SUPPRESS_FIELDS:
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                fields[key] = value.strip()
+            elif isinstance(value, int) and not isinstance(value, bool) and key == "minutes":
+                fields[key] = str(value)
+        return fields, token_text or None
+    if content_type == "application/x-www-form-urlencoded":
+        try:
+            parsed = parse_qs(raw.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise ValueError("invalid form") from exc
+        fields = {}
+        for key in SUPPRESS_FIELDS:
+            value = first(parsed, key)
+            if value:
+                fields[key] = value
+        return fields, first(parsed, "token")
+    raise ValueError("unsupported content type")
+
+
+def field_value(query: dict[str, list[str]], body: dict[str, str], key: str) -> str | None:
+    if body.get(key):
+        return body[key]
+    return first(query, key)
 
 
 def first(params: dict[str, list[str]], key: str) -> str | None:

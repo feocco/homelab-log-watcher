@@ -24,7 +24,7 @@ Preconditions:
 
 - **Matching line.** The container writes `ERROR soil sensor failed`. The helper waits until the broker fake has one `POST /v1/notify/joe`. Check `phone-alert` passes.
 - **Notification body.** The title is `log watcher - plant-monitor`. The message contains `Log level: ERROR` and `ERROR soil sensor failed`.
-- **Buttons.** The button titles are `Snooze issue 24h`, `Snooze service 12h`, and `Snooze all 12h`. The scopes are `fingerprint`, `container`, and `global`.
+- **Buttons.** The button titles are `Snooze issue 24h`, `Snooze service 12h`, and `Snooze all 12h`. The scopes are `fingerprint`, `container`, and `global`. The query string has no `token` parameter. Each button URI has a `token` fragment.
 
 ## Gotchas
 

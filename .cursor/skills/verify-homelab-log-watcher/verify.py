@@ -81,6 +81,8 @@ class NotifyCall:
     message: str
     button_titles: list[str]
     button_scopes: list[str]
+    button_query_has_token: bool
+    button_fragment_tokens: int
 
 
 @dataclass
@@ -327,6 +329,8 @@ class BrokerHandler(BaseHTTPRequestHandler):
         payload = read_json(self)
         titles: list[str] = []
         scopes: list[str] = []
+        query_has_token = False
+        fragment_tokens = 0
         buttons = payload.get("buttons")
         if isinstance(buttons, list):
             for button in buttons:
@@ -337,13 +341,21 @@ class BrokerHandler(BaseHTTPRequestHandler):
                     titles.append(title)
                 uri = button.get("uri")
                 if isinstance(uri, str):
-                    scope = parse_qs(urlsplit(uri).query).get("scope", [""])[0]
+                    parsed = urlsplit(uri)
+                    scope = parse_qs(parsed.query).get("scope", [""])[0]
                     scopes.append(scope)
+                    if "token" in parse_qs(parsed.query):
+                        query_has_token = True
+                    fragment = parsed.fragment
+                    if fragment.startswith("token=") and len(fragment) > len("token="):
+                        fragment_tokens += 1
         call = NotifyCall(
             title=str(payload.get("title") or ""),
             message=str(payload.get("message") or ""),
             button_titles=titles,
             button_scopes=scopes,
+            button_query_has_token=query_has_token,
+            button_fragment_tokens=fragment_tokens,
         )
         with state.lock:
             state.calls.append(call)
@@ -518,7 +530,26 @@ class Run:
         raise VerifyFailure(f"timed out waiting for {detail}")
 
     def fetch(self, path: str) -> tuple[int, str, str]:
-        request = urllib.request.Request(f"{self.base_url}{path}")
+        return self._open(urllib.request.Request(f"{self.base_url}{path}"))
+
+    def post_json(
+        self,
+        path: str,
+        payload: dict[str, object],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str, str]:
+        header_map = {"Content-Type": "application/json"}
+        if headers:
+            header_map.update(headers)
+        request = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=header_map,
+            method="POST",
+        )
+        return self._open(request)
+
+    def _open(self, request: urllib.request.Request) -> tuple[int, str, str]:
         try:
             with opener().open(request, timeout=2) as response:
                 body = response.read().decode("utf-8")
@@ -600,8 +631,10 @@ class Run:
             and ERROR_LINE in call.message
             and "Log level: ERROR" in call.message
             and call.button_titles == ["Snooze issue 24h", "Snooze service 12h", "Snooze all 12h"]
-            and call.button_scopes == ["fingerprint", "container", "global"],
-            f"title={call.title} buttons={','.join(call.button_titles)}",
+            and call.button_scopes == ["fingerprint", "container", "global"]
+            and call.button_query_has_token is False
+            and call.button_fragment_tokens == 3,
+            f"title={call.title} buttons={','.join(call.button_titles)} query_token=absent",
         )
         self.check(
             "quiet-info",
@@ -614,8 +647,10 @@ class Run:
             and all(IGNORED_NAME not in item.title for item in calls),
             f"log_requests={self.ignored.log_requests}",
         )
-        status, _content_type, body = self.fetch(
-            f"/v1/suppress?token={self.action_token}&scope=global&minutes=720"
+        status, _content_type, body = self.post_json(
+            "/v1/suppress?scope=global&minutes=720",
+            {},
+            headers={"Authorization": f"Bearer {self.action_token}"},
         )
         created = json.loads(body)
         suppression = created.get("suppression")

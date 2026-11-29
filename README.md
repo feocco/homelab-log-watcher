@@ -70,9 +70,15 @@ alerts include Home Assistant mobile URI buttons:
 - `Snooze service 12h`
 - `Snooze all 12h`
 
-The button opens the watcher suppression endpoint and writes a temporary rule to
-the state file. The token in the button URL is separate from the
-`HOMELAB_FUNCTIONS_TOKEN`.
+The button opens `GET /v1/suppress` with the scope in the query string and the
+action token in the URL fragment. The page posts that token to
+`POST /v1/suppress`. The server accepts the token from the `Authorization:
+Bearer` header, the `X-Log-Watcher-Action-Token` header, or the POST body. A
+`token` query parameter is rejected and does not create a suppression. The
+action token is separate from `HOMELAB_FUNCTIONS_TOKEN`.
+
+A failed phone send is logged and retried with exponential backoff, starting
+at 1 second and capped at 60 seconds. The container log stream stays open.
 
 Manual suppressions can also be added to the state file:
 
@@ -125,6 +131,19 @@ Payload shape:
   }
 }
 ```
+
+## Container user
+
+The image process is user `watcher` (uid 1000, gid 1000) and a member of group
+`docker` (gid 999). Build with `--build-arg DOCKER_GID=<host-docker-gid>` when
+the host docker group is not 999. Rebuild with `--build-arg WATCHER_UID` and
+`WATCHER_GID` when the state directory should use another account.
+
+The Docker socket has to be mounted read-only (`/var/run/docker.sock:/var/run/docker.sock:ro`).
+This repository does not ship that mount. A read-only socket keeps the host
+owner and mode, so `watcher` can connect only when its `docker` group id
+matches the socket group. `/app/state` is created for `watcher`. A bind-mounted
+data directory has to be writable by uid 1000.
 
 ## Run Locally
 

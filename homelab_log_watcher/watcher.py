@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from .config import Config
@@ -169,14 +169,14 @@ class HomelabNotifier:
         fingerprint_value: str | None = None,
     ) -> str:
         params = {
-            "token": self.action_token or "",
             "scope": scope,
             "container": container,
             "minutes": str(minutes),
         }
         if fingerprint_value is not None:
             params["fingerprint"] = fingerprint_value
-        return f"{self.action_base_url}/v1/suppress?{urlencode(params)}"
+        fragment = "token=" + quote(self.action_token or "", safe="")
+        return f"{self.action_base_url}/v1/suppress?{urlencode(params)}#{fragment}"
 
 
 class IncidentEmitter:
@@ -240,12 +240,18 @@ class AlertProcessor:
         notifier: HomelabNotifier,
         incident_emitter: IncidentSink | None = None,
         now_func: Callable[[], datetime] = utc_now,
+        sleep_func: Callable[[float], None] = time.sleep,
+        notify_retry_initial_seconds: float = 1,
+        notify_retry_max_seconds: float = 60,
     ) -> None:
         self.config = config
         self.state = state
         self.notifier = notifier
         self.incident_emitter = incident_emitter
         self.now_func = now_func
+        self.sleep_func = sleep_func
+        self.notify_retry_initial_seconds = notify_retry_initial_seconds
+        self.notify_retry_max_seconds = notify_retry_max_seconds
 
     def process(self, alert: Alert) -> bool:
         now = self.now_func()
@@ -296,21 +302,42 @@ class AlertProcessor:
             )
             return False
 
-        try:
-            self.notifier.send(
-                alert,
-                suppressed_count=suppressed_count,
-                global_suppressed_count=global_suppressed_count,
-            )
-        except Exception:
-            LOGGER.exception("Failed to send alert notification")
-            raise
+        self._send_phone_with_backoff(
+            alert,
+            suppressed_count=suppressed_count,
+            global_suppressed_count=global_suppressed_count,
+        )
 
         self.state.mark_sent(alert.fingerprint, now)
         LOGGER.info(
             "Sent alert for %s fingerprint=%s", alert.container_name, alert.fingerprint[:12]
         )
         return True
+
+    def _send_phone_with_backoff(
+        self,
+        alert: Alert,
+        *,
+        suppressed_count: int,
+        global_suppressed_count: int,
+    ) -> None:
+        delay = self.notify_retry_initial_seconds
+        while True:
+            try:
+                self.notifier.send(
+                    alert,
+                    suppressed_count=suppressed_count,
+                    global_suppressed_count=global_suppressed_count,
+                )
+                return
+            except Exception:
+                LOGGER.exception(
+                    "Failed to send alert notification for %s; retrying in %.1fs",
+                    alert.container_name,
+                    delay,
+                )
+                self.sleep_func(delay)
+                delay = min(delay * 2, self.notify_retry_max_seconds)
 
     def _emit_incident(self, alert: Alert, now: datetime) -> None:
         if self.incident_emitter is None or not self.incident_emitter.configured():
