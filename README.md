@@ -134,15 +134,16 @@ Payload shape:
 
 ## Container user
 
-The image process is user `watcher` (uid 1000, gid 1000) and a member of group
-`docker` (gid 999). Build with `--build-arg DOCKER_GID=<host-docker-gid>` when
-the host docker group is not 999. Rebuild with `--build-arg WATCHER_UID` and
-`WATCHER_GID` when the state directory should use another account.
+The image process is user `watcher` (uid 1000, gid 1000). It is not in a
+docker group: the socket's group differs per host, so the deploy passes it with
+`group_add` (homelab-config measures it at deploy time). Rebuild with
+`--build-arg WATCHER_UID` and `WATCHER_GID` when the state directory should use
+another account.
 
 The Docker socket has to be mounted read-only (`/var/run/docker.sock:/var/run/docker.sock:ro`).
 This repository does not ship that mount. A read-only socket keeps the host
-owner and mode, so `watcher` can connect only when its `docker` group id
-matches the socket group. `/app/state` is created for `watcher`. A bind-mounted
+owner and mode, so `watcher` connects through the socket's group that the
+deploy adds. `/app/state` is created for `watcher`. A bind-mounted
 data directory has to be writable by uid 1000.
 
 ## Run Locally
