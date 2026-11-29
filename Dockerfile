@@ -3,20 +3,18 @@ FROM python:3.13-alpine
 LABEL org.opencontainers.image.source="https://github.com/feocco/homelab-log-watcher"
 LABEL org.opencontainers.image.description="Docker log stream watcher for homelab phone alerts"
 
-# The Docker socket is mounted read-only, so its group cannot be changed at
-# runtime. DOCKER_GID must match the host docker group or this user cannot connect.
+# The read-only Docker socket keeps its host group, which differs per host and
+# can collide with a gid already in this base image (999 does). The deploy adds
+# the socket's group at run time (compose group_add), so the image does not.
 ARG WATCHER_UID=1000
 ARG WATCHER_GID=1000
-ARG DOCKER_GID=999
 
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt \
     && addgroup -g ${WATCHER_GID} -S watcher \
-    && addgroup -g ${DOCKER_GID} -S docker \
     && adduser -S -D -H -u ${WATCHER_UID} -G watcher watcher \
-    && addgroup watcher docker \
     && mkdir -p /app/state \
     && chown watcher:watcher /app/state
 
