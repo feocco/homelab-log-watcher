@@ -48,7 +48,8 @@ jobs:
       - name: Install lint dependencies
         run: |
           python -m venv .venv
-          ./.venv/bin/python -m pip install -e ".[lint]"
+          # Pyright includes tests/. Pytest comes from the test extra.
+          ./.venv/bin/python -m pip install -e ".[test,lint]"
 
       - name: Ruff
         run: ./.venv/bin/ruff check .
