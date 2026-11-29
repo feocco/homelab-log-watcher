@@ -143,14 +143,15 @@ The process is a member of the group that owns `DOCKER_GID`. The default is
 999. On Alpine 3.24, gid 999 belongs to `ping`. The process joins `ping`.
 Socket access follows the gid. The group name can be any name that owns that
 gid. Build with `--build-arg DOCKER_GID=<host-socket-gid>` when the host
-socket group is not 999. Rebuild with `--build-arg WATCHER_UID` and
-`WATCHER_GID` when the state directory should use another account.
+socket group is not 999. A deploy can also pass the host socket gid with
+compose `group_add`. Rebuild with `--build-arg WATCHER_UID` and `WATCHER_GID`
+when the state directory should use another account.
 
 The Docker socket has to be mounted read-only (`/var/run/docker.sock:/var/run/docker.sock:ro`).
 This repository does not ship that mount. A read-only socket keeps the host
-owner and mode, so the process can connect only when `DOCKER_GID` matches the
-socket group. `/app/state` is owned by that uid and gid. A bind-mounted data
-directory has to be writable by uid 1000.
+owner and mode, so the process can connect only when its socket gid matches
+the socket group. `/app/state` is owned by that uid and gid. A bind-mounted
+data directory has to be writable by uid 1000.
 
 ## Run Locally
 
