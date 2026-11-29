@@ -7,9 +7,8 @@ import tempfile
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
-
-import pytest
 
 ALPINE_URL = (
     "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/"
@@ -49,8 +48,25 @@ def _has_gid(user: list[str], groups: list[list[str]], gid: str) -> bool:
     return False
 
 
-@pytest.fixture(scope="session")
+def _enable_userns() -> None:
+    probe = subprocess.run([*UNSHARE, "true"], capture_output=True, text=True, check=False)
+    if probe.returncode == 0:
+        return
+    subprocess.run(
+        ["sudo", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    probe = subprocess.run([*UNSHARE, "true"], capture_output=True, text=True, check=False)
+    if probe.returncode != 0:
+        detail = probe.stderr or probe.stdout or "unshare failed"
+        raise AssertionError(f"user namespace is not available for the Alpine check\n{detail}")
+
+
+@lru_cache(maxsize=1)
 def alpine_root() -> Path:
+    _enable_userns()
     override = os.environ.get("ALPINE_ROOT")
     if override:
         root = Path(override)
@@ -141,11 +157,12 @@ def _assert_member(
             assert all(row[0] != name for row in groups)
 
 
-def test_reuses_existing_docker_gid(alpine_root: Path) -> None:
-    original = _only_row(_rows(alpine_root / "etc" / "group"), 2, "999")[0]
+def test_reuses_existing_docker_gid() -> None:
+    root = alpine_root()
+    original = _only_row(_rows(root / "etc" / "group"), 2, "999")[0]
     assert original
     _assert_member(
-        alpine_root,
+        root,
         uid="1000",
         gid="1000",
         docker_gid="999",
@@ -156,9 +173,9 @@ def test_reuses_existing_docker_gid(alpine_root: Path) -> None:
     )
 
 
-def test_reuses_existing_watcher_uid(alpine_root: Path) -> None:
+def test_reuses_existing_watcher_uid() -> None:
     _assert_member(
-        alpine_root,
+        alpine_root(),
         uid="1000",
         gid="1000",
         docker_gid="2501",
@@ -168,22 +185,23 @@ def test_reuses_existing_watcher_uid(alpine_root: Path) -> None:
     )
 
 
-def test_reuses_existing_watcher_gid(alpine_root: Path) -> None:
+def test_reuses_existing_watcher_gid() -> None:
+    root = alpine_root()
     _assert_member(
-        alpine_root,
+        root,
         uid="1000",
         gid="1000",
         docker_gid="999",
         setup="addgroup -g 1000 -S takengrp",
         user_name="watcher",
         primary_group_name="takengrp",
-        socket_group_name=_only_row(_rows(alpine_root / "etc" / "group"), 2, "999")[0],
+        socket_group_name=_only_row(_rows(root / "etc" / "group"), 2, "999")[0],
     )
 
 
-def test_reuses_uid_and_gid_together(alpine_root: Path) -> None:
+def test_reuses_uid_and_gid_together() -> None:
     _assert_member(
-        alpine_root,
+        alpine_root(),
         uid="1000",
         gid="1000",
         docker_gid="999",
@@ -193,10 +211,11 @@ def test_reuses_uid_and_gid_together(alpine_root: Path) -> None:
     )
 
 
-def test_uses_one_group_when_watcher_and_socket_gid_match(alpine_root: Path) -> None:
-    original = _only_row(_rows(alpine_root / "etc" / "group"), 2, "999")[0]
+def test_uses_one_group_when_watcher_and_socket_gid_match() -> None:
+    root = alpine_root()
+    original = _only_row(_rows(root / "etc" / "group"), 2, "999")[0]
     _assert_member(
-        alpine_root,
+        root,
         uid="1000",
         gid="999",
         docker_gid="999",
@@ -206,9 +225,9 @@ def test_uses_one_group_when_watcher_and_socket_gid_match(alpine_root: Path) -> 
     )
 
 
-def test_creates_socket_group_when_gid_is_free(alpine_root: Path) -> None:
+def test_creates_socket_group_when_gid_is_free() -> None:
     _assert_member(
-        alpine_root,
+        alpine_root(),
         uid="1000",
         gid="1000",
         docker_gid="2501",
@@ -217,8 +236,8 @@ def test_creates_socket_group_when_gid_is_free(alpine_root: Path) -> None:
     )
 
 
-def test_provision_can_run_twice(alpine_root: Path) -> None:
-    with _provision(alpine_root, setup="/provision-watcher-user.sh") as (result, dest):
+def test_provision_can_run_twice() -> None:
+    with _provision(alpine_root(), setup="/provision-watcher-user.sh") as (result, dest):
         detail = f"{result.stdout}\n{result.stderr}"
         assert result.returncode == 0, detail
         user = _only_row(_rows(dest / "etc" / "passwd"), 2, "1000")
