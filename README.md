@@ -134,16 +134,23 @@ Payload shape:
 
 ## Container user
 
-The image process is user `watcher` (uid 1000, gid 1000). It is not in a
-docker group: the socket's group differs per host, so the deploy passes it with
-`group_add` (homelab-config measures it at deploy time). Rebuild with
-`--build-arg WATCHER_UID` and `WATCHER_GID` when the state directory should use
-another account.
+The image process runs as uid 1000 and gid 1000. When that uid is free, the
+account name is `watcher`. When that gid is free, the primary group name is
+`watcher`. When the base image already has the uid or the gid, the image uses
+the existing account or group.
+
+The process is a member of the group that owns `DOCKER_GID`. The default is
+999. On Alpine 3.24, gid 999 belongs to `ping`. The process joins `ping`.
+Socket access follows the gid. The group name can be any name that owns that
+gid. Build with `--build-arg DOCKER_GID=<host-socket-gid>` when the host
+socket group is not 999. A deploy can also pass the host socket gid with
+compose `group_add`. Rebuild with `--build-arg WATCHER_UID` and `WATCHER_GID`
+when the state directory should use another account.
 
 The Docker socket has to be mounted read-only (`/var/run/docker.sock:/var/run/docker.sock:ro`).
 This repository does not ship that mount. A read-only socket keeps the host
-owner and mode, so `watcher` connects through the socket's group that the
-deploy adds. `/app/state` is created for `watcher`. A bind-mounted
+owner and mode, so the process can connect only when its socket gid matches
+the socket group. `/app/state` is owned by that uid and gid. A bind-mounted
 data directory has to be writable by uid 1000.
 
 ## Run Locally

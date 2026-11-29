@@ -3,22 +3,25 @@ FROM python:3.13-alpine
 LABEL org.opencontainers.image.source="https://github.com/feocco/homelab-log-watcher"
 LABEL org.opencontainers.image.description="Docker log stream watcher for homelab phone alerts"
 
-# The read-only Docker socket keeps its host group, which differs per host and
-# can collide with a gid already in this base image (999 does). The deploy adds
-# the socket's group at run time (compose group_add), so the image does not.
 ARG WATCHER_UID=1000
 ARG WATCHER_GID=1000
+ARG DOCKER_GID=999
 
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt \
-    && addgroup -g ${WATCHER_GID} -S watcher \
-    && adduser -S -D -H -u ${WATCHER_UID} -G watcher watcher \
+COPY scripts/provision-watcher-user.sh /tmp/provision-watcher-user.sh
+RUN chmod 755 /tmp/provision-watcher-user.sh \
+    && pip install --no-cache-dir -r /app/requirements.txt \
+    && WATCHER_UID="${WATCHER_UID}" \
+       WATCHER_GID="${WATCHER_GID}" \
+       DOCKER_GID="${DOCKER_GID}" \
+       /tmp/provision-watcher-user.sh \
+    && rm /tmp/provision-watcher-user.sh \
     && mkdir -p /app/state \
-    && chown watcher:watcher /app/state
+    && chown "${WATCHER_UID}:${WATCHER_GID}" /app/state
 
-COPY --chown=watcher:watcher homelab_log_watcher /app/homelab_log_watcher
+COPY --chown=${WATCHER_UID}:${WATCHER_GID} homelab_log_watcher /app/homelab_log_watcher
 
 ENV LOG_WATCHER_STATE_PATH=/app/state/log-watcher-state.json
 ENV LOG_WATCHER_IGNORED_CONTAINERS=homelab-log-watcher
@@ -27,6 +30,6 @@ ENV SERVICE_PORT=8093
 
 EXPOSE 8093
 
-USER watcher
+USER ${WATCHER_UID}
 
 CMD ["python", "-m", "homelab_log_watcher"]
