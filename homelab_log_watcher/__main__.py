@@ -13,8 +13,12 @@ from .watcher import AlertProcessor, DockerLogWatcher, HomelabNotifier, Incident
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Watch Docker logs and notify on warning/error lines.")
-    parser.add_argument("--once", action="store_true", help="attach to current containers and exit after setup")
+    parser = argparse.ArgumentParser(
+        description="Watch Docker logs and notify on warning/error lines."
+    )
+    parser.add_argument(
+        "--once", action="store_true", help="attach to current containers and exit after setup"
+    )
     args = parser.parse_args(argv)
 
     config = Config.from_env()
@@ -36,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
         webhook_url=config.incident_webhook_url,
         token=config.incident_webhook_token,
     )
-    processor = AlertProcessor(config=config, state=state, notifier=notifier, incident_emitter=incident_emitter)
+    processor = AlertProcessor(
+        config=config, state=state, notifier=notifier, incident_emitter=incident_emitter
+    )
     SuppressionServer(config=config, state=state).start()
     client = docker.from_env()
     watcher = DockerLogWatcher(

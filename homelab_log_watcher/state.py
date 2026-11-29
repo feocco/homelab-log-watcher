@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def parse_dt(value: Any) -> datetime | None:
@@ -20,12 +20,12 @@ def parse_dt(value: Any) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def format_dt(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat()
+    return value.astimezone(UTC).isoformat()
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class Suppression:
     expires_at: datetime | None = None
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> "Suppression":
+    def from_payload(cls, payload: dict[str, Any]) -> Suppression:
         return cls(
             scope=str(payload.get("scope") or ""),
             container=str(payload["container"]) if payload.get("container") else None,
@@ -124,14 +124,22 @@ class StateStore:
                 return True
             if suppression.scope == "fingerprint" and suppression.fingerprint == fingerprint_value:
                 return True
-            if suppression.scope == "pattern" and suppression.pattern and suppression.pattern in normalized_line:
-                if suppression.container is None or suppression.container == container_name:
-                    return True
+            if (
+                suppression.scope == "pattern"
+                and suppression.pattern
+                and suppression.pattern in normalized_line
+                and (suppression.container is None or suppression.container == container_name)
+            ):
+                return True
         return False
 
-    def fingerprint_allowed(self, fingerprint_value: str, now: datetime, cooldown_seconds: int) -> tuple[bool, int]:
+    def fingerprint_allowed(
+        self, fingerprint_value: str, now: datetime, cooldown_seconds: int
+    ) -> tuple[bool, int]:
         records = self.data.setdefault("fingerprints", {})
-        record = records.setdefault(fingerprint_value, {"last_sent_at": None, "suppressed_count": 0})
+        record = records.setdefault(
+            fingerprint_value, {"last_sent_at": None, "suppressed_count": 0}
+        )
         last_sent = parse_dt(record.get("last_sent_at"))
         if last_sent is not None and now - last_sent < timedelta(seconds=cooldown_seconds):
             record["suppressed_count"] = int(record.get("suppressed_count") or 0) + 1
@@ -139,22 +147,30 @@ class StateStore:
             return False, int(record["suppressed_count"])
         return True, int(record.get("suppressed_count") or 0)
 
-    def global_allowed(self, now: datetime, window_seconds: int, max_notifications: int) -> tuple[bool, int]:
+    def global_allowed(
+        self, now: datetime, window_seconds: int, max_notifications: int
+    ) -> tuple[bool, int]:
         cutoff = now - timedelta(seconds=window_seconds)
-        sent_at = [value for value in (parse_dt(item) for item in self.data.get("global_sent_at", [])) if value and value >= cutoff]
+        sent_at = [
+            value
+            for value in (parse_dt(item) for item in self.data.get("global_sent_at", []))
+            if value and value >= cutoff
+        ]
         self.data["global_sent_at"] = [format_dt(value) for value in sent_at]
         if max_notifications > 0 and len(sent_at) >= max_notifications:
-            self.data["global_suppressed_count"] = int(self.data.get("global_suppressed_count") or 0) + 1
+            self.data["global_suppressed_count"] = (
+                int(self.data.get("global_suppressed_count") or 0) + 1
+            )
             self.save()
             return False, int(self.data["global_suppressed_count"])
         return True, int(self.data.get("global_suppressed_count") or 0)
 
-    def incident_allowed(self, fingerprint_value: str, now: datetime, cooldown_seconds: int) -> bool:
+    def incident_allowed(
+        self, fingerprint_value: str, now: datetime, cooldown_seconds: int
+    ) -> bool:
         records = self.data.setdefault("incident_sent_at", {})
         last_sent = parse_dt(records.get(fingerprint_value))
-        if last_sent is not None and now - last_sent < timedelta(seconds=cooldown_seconds):
-            return False
-        return True
+        return last_sent is None or now - last_sent >= timedelta(seconds=cooldown_seconds)
 
     def mark_incident_sent(self, fingerprint_value: str, now: datetime) -> None:
         self.data.setdefault("incident_sent_at", {})[fingerprint_value] = format_dt(now)
@@ -190,6 +206,8 @@ class StateStore:
             "pattern": pattern,
             "expires_at": format_dt(expires_at) if expires_at is not None else None,
         }
-        self.data.setdefault("suppressions", []).append({key: value for key, value in payload.items() if value is not None})
+        self.data.setdefault("suppressions", []).append(
+            {key: value for key, value in payload.items() if value is not None}
+        )
         self.save()
         return payload

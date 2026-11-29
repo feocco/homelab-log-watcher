@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import logging
 import re
 import threading
 import time
-from typing import Any, Callable, Iterable
-from urllib.error import URLError
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol, cast
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .config import Config
 from .fingerprint import clean_line, fingerprint, normalize_line
 from .state import StateStore, utc_now
-
 
 LOGGER = logging.getLogger("homelab-log-watcher")
 ERROR_WORDS = ("ERROR", "FATAL", "PANIC", "TRACEBACK", "EXCEPTION")
@@ -37,7 +36,9 @@ class Alert:
 class LogMatcher:
     def __init__(self, patterns: Iterable[str]) -> None:
         self.patterns = tuple(patterns)
-        self.regexes = tuple((pattern, re.compile(pattern, re.IGNORECASE)) for pattern in self.patterns)
+        self.regexes = tuple(
+            (pattern, re.compile(pattern, re.IGNORECASE)) for pattern in self.patterns
+        )
 
     def match(
         self,
@@ -56,7 +57,11 @@ class LogMatcher:
                 continue
             upper_line = cleaned.upper()
             upper_pattern = pattern.upper()
-            severity = "ERROR" if upper_pattern in ERROR_WORDS or any(word in upper_line for word in ERROR_WORDS) else "WARN"
+            severity = (
+                "ERROR"
+                if upper_pattern in ERROR_WORDS or any(word in upper_line for word in ERROR_WORDS)
+                else "WARN"
+            )
             normalized = normalize_line(cleaned)
             return Alert(
                 container_id=container_id,
@@ -87,7 +92,7 @@ class HomelabNotifier:
         if notify_func is None:
             import homelab
 
-            notify_func = homelab.notify_joe
+            notify_func = cast(Callable[..., dict[str, Any]], homelab.notify_joe)
         self.notify_func = notify_func
         self.action_base_url = action_base_url.rstrip("/") if action_base_url else None
         self.action_token = action_token
@@ -96,7 +101,9 @@ class HomelabNotifier:
         self.service_snooze_minutes = service_snooze_minutes
         self.global_snooze_minutes = global_snooze_minutes
 
-    def send(self, alert: Alert, *, suppressed_count: int, global_suppressed_count: int) -> dict[str, Any]:
+    def send(
+        self, alert: Alert, *, suppressed_count: int, global_suppressed_count: int
+    ) -> dict[str, Any]:
         title = f"log watcher - {alert.container_name}"
         details = [
             f"Timestamp: {format_timestamp(alert.occurred_at)}",
@@ -214,11 +221,14 @@ class IncidentEmitter:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = Request(self.webhook_url, data=body, headers=headers, method="POST")
-        try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
-                response.read()
-        except URLError:
-            raise
+        with urlopen(request, timeout=self.timeout_seconds) as response:
+            response.read()
+
+
+class IncidentSink(Protocol):
+    def configured(self) -> bool: ...
+
+    def send(self, alert: Alert, *, detected_at: datetime) -> None: ...
 
 
 class AlertProcessor:
@@ -228,7 +238,7 @@ class AlertProcessor:
         config: Config,
         state: StateStore,
         notifier: HomelabNotifier,
-        incident_emitter: IncidentEmitter | None = None,
+        incident_emitter: IncidentSink | None = None,
         now_func: Callable[[], datetime] = utc_now,
     ) -> None:
         self.config = config
@@ -242,7 +252,9 @@ class AlertProcessor:
         self._emit_incident(alert, now)
 
         if not self.config.phone_notifications_enabled:
-            LOGGER.debug("Phone notifications disabled: %s %s", alert.container_name, alert.fingerprint[:12])
+            LOGGER.debug(
+                "Phone notifications disabled: %s %s", alert.container_name, alert.fingerprint[:12]
+            )
             return False
 
         if self.state.is_suppressed(
@@ -251,7 +263,11 @@ class AlertProcessor:
             normalized_line=alert.normalized_line,
             now=now,
         ):
-            LOGGER.debug("Suppressed alert by manual rule: %s %s", alert.container_name, alert.fingerprint[:12])
+            LOGGER.debug(
+                "Suppressed alert by manual rule: %s %s",
+                alert.container_name,
+                alert.fingerprint[:12],
+            )
             return False
 
         fingerprint_allowed, suppressed_count = self.state.fingerprint_allowed(
@@ -260,7 +276,11 @@ class AlertProcessor:
             self.config.fingerprint_cooldown_seconds,
         )
         if not fingerprint_allowed:
-            LOGGER.debug("Suppressed alert by fingerprint cooldown: %s %s", alert.container_name, alert.fingerprint[:12])
+            LOGGER.debug(
+                "Suppressed alert by fingerprint cooldown: %s %s",
+                alert.container_name,
+                alert.fingerprint[:12],
+            )
             return False
 
         global_allowed, global_suppressed_count = self.state.global_allowed(
@@ -269,7 +289,11 @@ class AlertProcessor:
             self.config.global_max_notifications,
         )
         if not global_allowed:
-            LOGGER.warning("Suppressed alert by global rate limit: %s %s", alert.container_name, alert.fingerprint[:12])
+            LOGGER.warning(
+                "Suppressed alert by global rate limit: %s %s",
+                alert.container_name,
+                alert.fingerprint[:12],
+            )
             return False
 
         try:
@@ -283,14 +307,22 @@ class AlertProcessor:
             raise
 
         self.state.mark_sent(alert.fingerprint, now)
-        LOGGER.info("Sent alert for %s fingerprint=%s", alert.container_name, alert.fingerprint[:12])
+        LOGGER.info(
+            "Sent alert for %s fingerprint=%s", alert.container_name, alert.fingerprint[:12]
+        )
         return True
 
     def _emit_incident(self, alert: Alert, now: datetime) -> None:
         if self.incident_emitter is None or not self.incident_emitter.configured():
             return
-        if not self.state.incident_allowed(alert.fingerprint, now, self.config.incident_cooldown_seconds):
-            LOGGER.debug("Suppressed incident webhook by cooldown: %s %s", alert.container_name, alert.fingerprint[:12])
+        if not self.state.incident_allowed(
+            alert.fingerprint, now, self.config.incident_cooldown_seconds
+        ):
+            LOGGER.debug(
+                "Suppressed incident webhook by cooldown: %s %s",
+                alert.container_name,
+                alert.fingerprint[:12],
+            )
             return
         try:
             self.incident_emitter.send(alert, detected_at=now)
@@ -298,7 +330,11 @@ class AlertProcessor:
             LOGGER.exception("Failed to send incident webhook")
             return
         self.state.mark_incident_sent(alert.fingerprint, now)
-        LOGGER.info("Sent incident webhook for %s fingerprint=%s", alert.container_name, alert.fingerprint[:12])
+        LOGGER.info(
+            "Sent incident webhook for %s fingerprint=%s",
+            alert.container_name,
+            alert.fingerprint[:12],
+        )
 
 
 class DockerLogWatcher:
@@ -369,7 +405,9 @@ class DockerLogWatcher:
         image = container_image(container)
         since = max(0, int(time.time()) - since_seconds)
         try:
-            for raw_line in container.logs(stream=True, follow=True, stdout=True, stderr=True, since=since):
+            for raw_line in container.logs(
+                stream=True, follow=True, stdout=True, stderr=True, since=since
+            ):
                 alert = self.matcher.match(
                     container_id=container_id,
                     container_name=name,
@@ -409,7 +447,7 @@ def truncate(value: str, limit: int) -> str:
 
 
 def format_timestamp(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return value.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def expected_stream_close(exc: Exception) -> bool:
