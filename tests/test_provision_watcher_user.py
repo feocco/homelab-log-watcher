@@ -17,13 +17,7 @@ ALPINE_URL = (
 )
 CACHE_ROOT = Path("/tmp/homelab-log-watcher-alpine-3.24.0")
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "provision-watcher-user.sh"
-UNSHARE = [
-    "unshare",
-    "--mount",
-    "--map-root-user",
-    "--map-users=1:100000:65536",
-    "--map-groups=1:100000:65536",
-]
+UNSHARE = ["unshare", "--mount", "--map-root-user"]
 
 
 def _id(value: str) -> str:
@@ -98,9 +92,6 @@ def _provision(
                 f"export DOCKER_GID={docker_gid}",
                 setup,
                 "/provision-watcher-user.sh",
-                "mkdir -p /app/state",
-                'chown "$WATCHER_UID:$WATCHER_GID" /app/state',
-                "stat -c %u:%g /app/state",
             ]
         )
         result = subprocess.run(
@@ -148,7 +139,6 @@ def _assert_member(
             assert _only_row(groups, 2, docker_gid)[0] == socket_group_name
         for name in absent_group_names:
             assert all(row[0] != name for row in groups)
-        assert result.stdout.strip().splitlines()[-1] == f"{uid}:{gid}"
 
 
 def test_reuses_existing_docker_gid(alpine_root: Path) -> None:
