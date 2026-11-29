@@ -64,7 +64,7 @@ process exits before a later check when one fails.
 | `phone-alert` | The broker fake records one `POST /v1/notify/joe` titled `log watcher - plant-monitor` for `ERROR soil sensor failed`, with the three snooze buttons |
 | `quiet-info` | The following `INFO watcher heartbeat ok` frame does not add a notification or an incident |
 | `ignored-container` | The fake records zero log requests for the container named `homelab-log-watcher` |
-| `suppression` | `GET /v1/suppress?scope=global` returns 200 `{"ok": true}` |
+| `suppression` | `POST /v1/suppress?scope=global` with the action token in the `Authorization` header returns 200 `{"ok": true}` |
 | `incident-after-snooze` | A later `ERROR pump controller offline` line posts a second incident and does not post a second phone notification |
 | `state-file` | The state file contains a global suppression and at least one fingerprint |
 

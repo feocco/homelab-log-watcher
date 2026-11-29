@@ -4,13 +4,14 @@ on:
   repository_dispatch:
     types: [homelab-sre-investigate]
 
+permissions:
+  contents: read
+
 jobs:
   homelab-sre-codex:
     permissions:
-      contents: write
-      pull-requests: write
-      issues: read
-    uses: feocco/homelab-sre-agent/.github/workflows/homelab-sre-codex.yml@main
+      contents: read
+    uses: feocco/homelab-sre-agent/.github/workflows/homelab-sre-codex.yml@4a5cb23b3d622ffdf12d69d5ad118ac0874fc5e6
     with:
       issue_number: ${{ github.event.client_payload.issue_number }}
       issue_url: ${{ github.event.client_payload.issue_url }}

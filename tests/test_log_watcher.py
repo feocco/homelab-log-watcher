@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import TestCase
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
 
 from homelab_log_watcher.config import Config
 from homelab_log_watcher.fingerprint import normalize_line
-from homelab_log_watcher.server import SuppressionServer, parse_minutes
+from homelab_log_watcher.server import QUERY_TOKEN_ERROR, SuppressionServer, parse_minutes
 from homelab_log_watcher.state import StateStore
 from homelab_log_watcher.watcher import (
     AlertProcessor,
+    DockerLogWatcher,
     HomelabNotifier,
     LogMatcher,
     expected_stream_close,
@@ -256,6 +260,34 @@ class NotificationButtonTests(TestCase):
         self.assertIn("minutes=720", buttons[1]["uri"])
         self.assertEqual(buttons[2]["title"], "Snooze all 12h")
         self.assertIn("scope=global", buttons[2]["uri"])
+        for button in buttons:
+            parsed = urlsplit(button["uri"])
+            self.assertNotIn("token", parse_qs(parsed.query))
+            self.assertEqual(parse_qs(parsed.fragment).get("token"), ["secret"])
+
+    def test_suppression_button_token_stays_out_of_the_query_string(self) -> None:
+        fake_notifier = FakeNotifier()
+        notifier = HomelabNotifier(
+            fake_notifier.notify,
+            action_base_url="http://nasfeo:8093",
+            action_token="a&b=c",
+        )
+        matcher = LogMatcher(("ERROR",))
+        alert = matcher.match(
+            container_id="abc",
+            container_name="plant-monitor",
+            image="image",
+            line="ERROR request_id=1 failed",
+        )
+        assert alert is not None
+
+        notifier.send(alert, suppressed_count=0, global_suppressed_count=0)
+
+        uri = fake_notifier.calls[0][1]["buttons"][2]["uri"]
+        parsed = urlsplit(uri)
+        self.assertNotIn("token", parse_qs(parsed.query))
+        self.assertNotIn("a&b=c", parsed.query)
+        self.assertEqual(parse_qs(parsed.fragment).get("token"), ["a&b=c"])
 
 
 class ServerHelperTests(TestCase):
@@ -345,5 +377,163 @@ class ServerEndpointTests(TestCase):
             body["paths"]["/docs"]["get"]["responses"]["200"]["description"],
             "Service documentation",
         )
-        self.assertEqual(body["paths"]["/v1/suppress"]["get"]["security"], [{"ActionToken": []}])
-        self.assertEqual(body["components"]["securitySchemes"]["ActionToken"]["type"], "apiKey")
+        post = body["paths"]["/v1/suppress"]["post"]
+        self.assertEqual(post["security"], [{"BearerAuth": []}, {"ActionTokenHeader": []}])
+        self.assertNotIn("token", [item["name"] for item in post["parameters"]])
+        self.assertEqual(body["components"]["securitySchemes"]["BearerAuth"]["scheme"], "bearer")
+        self.assertEqual(body["components"]["securitySchemes"]["ActionTokenHeader"]["in"], "header")
+        self.assertNotIn(
+            "token",
+            [item["name"] for item in body["paths"]["/v1/suppress"]["get"]["parameters"]],
+        )
+
+    def exchange(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        data: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str, bytes]:
+        request = Request(url, data=data, headers=headers or {}, method=method)
+        try:
+            with urlopen(request) as response:
+                return response.status, response.headers.get_content_type(), response.read()
+        except HTTPError as exc:
+            return exc.code, exc.headers.get_content_type(), exc.read()
+
+    def test_post_body_and_header_create_suppression_without_a_query_token(self) -> None:
+        _tmp, server, base_url = self.start_server()
+        status, content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress",
+            method="POST",
+            data=json.dumps({"token": "secret", "scope": "global", "minutes": 15}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "application/json")
+        self.assertEqual(body["suppression"]["scope"], "global")
+
+        status, _content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress?scope=container&container=plant-monitor&minutes=5",
+            method="POST",
+            data=b"",
+            headers={"Authorization": "Bearer secret", "Content-Type": "application/json"},
+        )
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["suppression"]["container"], "plant-monitor")
+
+        status, _content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress",
+            method="POST",
+            data=b"scope=pattern&pattern=known&minutes=1&token=secret",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["suppression"]["scope"], "pattern")
+        self.assertEqual(len(server.state.data["suppressions"]), 3)
+
+    def test_get_with_query_token_does_not_suppress(self) -> None:
+        _tmp, server, base_url = self.start_server()
+        status, content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress?token=secret&scope=global&minutes=720"
+        )
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 401)
+        self.assertEqual(content_type, "application/json")
+        self.assertEqual(body["error"], QUERY_TOKEN_ERROR)
+        self.assertEqual(server.state.data["suppressions"], [])
+
+        status, _content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress?token=secret&scope=global&minutes=720",
+            method="POST",
+            data=json.dumps({"scope": "global"}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret"},
+        )
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], QUERY_TOKEN_ERROR)
+        self.assertEqual(server.state.data["suppressions"], [])
+
+        status, content_type, raw = self.exchange(
+            f"{base_url}/v1/suppress?scope=global&minutes=720"
+        )
+        page = raw.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "text/html")
+        self.assertIn("window.location.hash", page)
+        self.assertIn('method: "POST"', page)
+        self.assertIn("application/json", page)
+        self.assertNotIn("secret", page)
+        self.assertEqual(server.state.data["suppressions"], [])
+
+
+class StreamRetryTests(TestCase):
+    def test_failed_phone_send_keeps_the_stream_alive_and_retries(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state_path = Path(tmp.name) / "state.json"
+        clock = FakeClock()
+        sleeps: list[float] = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            started.set()
+            self.assertTrue(release.wait(timeout=2))
+
+        class FlakyNotifier:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def notify(self, *_args: object, **_kwargs: object) -> dict[str, bool]:
+                self.calls += 1
+                if self.calls < 3:
+                    raise RuntimeError("phone send failed")
+                return {"ok": True}
+
+        flaky = FlakyNotifier()
+        config = make_config(state_path)
+        processor = AlertProcessor(
+            config=config,
+            state=StateStore(state_path),
+            notifier=HomelabNotifier(flaky.notify),
+            now_func=clock.now,
+            sleep_func=sleep,
+        )
+        watcher = DockerLogWatcher(
+            docker_client=object(),
+            config=config,
+            matcher=LogMatcher(("ERROR",)),
+            processor=processor,
+        )
+
+        class FakeContainer:
+            def __init__(self) -> None:
+                self.name = "plant-monitor"
+                self.id = "abc"
+                self.lines_read = 0
+
+            def logs(self, **_kwargs: object):
+                for line in (b"ERROR first failure\n", b"ERROR second still streaming\n"):
+                    self.lines_read += 1
+                    yield line
+
+        container = FakeContainer()
+        thread = threading.Thread(target=watcher._stream_container, args=(container, 30))
+        thread.start()
+        self.addCleanup(release.set)
+        self.addCleanup(lambda: thread.join(timeout=2))
+        self.assertTrue(started.wait(2))
+        self.assertTrue(thread.is_alive())
+        self.assertEqual(container.lines_read, 1)
+        release.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(container.lines_read, 2)
+        self.assertEqual(flaky.calls, 3)
+        self.assertEqual(sleeps, [1, 2])
