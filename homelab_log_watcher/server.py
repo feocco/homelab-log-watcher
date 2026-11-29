@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
 import logging
 import threading
+from datetime import UTC, datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .config import Config
 from .state import StateStore
-
 
 LOGGER = logging.getLogger("homelab-log-watcher.server")
 
@@ -105,11 +104,7 @@ OPENAPI_SCHEMA: dict[str, Any] = {
                 "responses": {
                     "200": {
                         "description": "Service documentation",
-                        "content": {
-                            "text/html": {
-                                "schema": {"type": "string"}
-                            }
-                        },
+                        "content": {"text/html": {"schema": {"type": "string"}}},
                     }
                 },
             }
@@ -120,11 +115,7 @@ OPENAPI_SCHEMA: dict[str, Any] = {
                 "responses": {
                     "200": {
                         "description": "OpenAPI schema",
-                        "content": {
-                            "application/json": {
-                                "schema": {"type": "object"}
-                            }
-                        },
+                        "content": {"application/json": {"schema": {"type": "object"}}},
                     }
                 },
             }
@@ -271,10 +262,18 @@ class SuppressionServer:
 
     def start(self) -> None:
         handler = self._handler()
-        self.httpd = ThreadingHTTPServer((self.config.service_host, self.config.service_port), handler)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, name="suppression-server", daemon=True)
+        self.httpd = ThreadingHTTPServer(
+            (self.config.service_host, self.config.service_port), handler
+        )
+        self.thread = threading.Thread(
+            target=self.httpd.serve_forever, name="suppression-server", daemon=True
+        )
         self.thread.start()
-        LOGGER.info("Suppression server listening on %s:%s", self.config.service_host, self.config.service_port)
+        LOGGER.info(
+            "Suppression server listening on %s:%s",
+            self.config.service_host,
+            self.config.service_port,
+        )
 
     def _handler(self):
         config = self.config
@@ -297,7 +296,11 @@ class SuppressionServer:
                     return
 
                 if not config.action_token:
-                    write_json(self, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "suppression actions are disabled"})
+                    write_json(
+                        self,
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "suppression actions are disabled"},
+                    )
                     return
 
                 params = parse_qs(parsed.query)
@@ -327,7 +330,7 @@ class SuppressionServer:
 
                 payload = state.add_suppression(
                     scope=scope,
-                    now=datetime.now(timezone.utc),
+                    now=datetime.now(UTC),
                     minutes=minutes,
                     container=container,
                     fingerprint_value=fingerprint_value,
@@ -359,16 +362,22 @@ def parse_minutes(value: str | None, default: int) -> int:
     return max(0, parsed)
 
 
-def write_json(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: dict[str, Any]) -> None:
+def write_json(
+    handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: dict[str, Any]
+) -> None:
     body = json.dumps(payload).encode("utf-8")
     write_bytes(handler, status, body, "application/json")
 
 
-def write_text(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: str, content_type: str) -> None:
+def write_text(
+    handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: str, content_type: str
+) -> None:
     write_bytes(handler, status, payload.encode("utf-8"), content_type)
 
 
-def write_bytes(handler: BaseHTTPRequestHandler, status: HTTPStatus, body: bytes, content_type: str) -> None:
+def write_bytes(
+    handler: BaseHTTPRequestHandler, status: HTTPStatus, body: bytes, content_type: str
+) -> None:
     handler.send_response(status)
     handler.send_header("Content-Type", content_type)
     handler.send_header("Content-Length", str(len(body)))

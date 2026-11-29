@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import re
 
-
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 ISO_TIME_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[t ][0-9:.+-]+z?\b", re.IGNORECASE)
 TIME_RE = re.compile(r"\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b")
-UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
 HEX_RE = re.compile(r"\b(?:sha256:)?[0-9a-fA-F]{12,}\b")
 IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 URL_RE = re.compile(r"https?://\S+")

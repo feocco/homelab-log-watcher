@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest import TestCase
 from urllib.request import urlopen
 
@@ -11,12 +11,17 @@ from homelab_log_watcher.config import Config
 from homelab_log_watcher.fingerprint import normalize_line
 from homelab_log_watcher.server import SuppressionServer, parse_minutes
 from homelab_log_watcher.state import StateStore
-from homelab_log_watcher.watcher import AlertProcessor, HomelabNotifier, LogMatcher, expected_stream_close
+from homelab_log_watcher.watcher import (
+    AlertProcessor,
+    HomelabNotifier,
+    LogMatcher,
+    expected_stream_close,
+)
 
 
 class FakeClock:
     def __init__(self) -> None:
-        self.current = datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc)
+        self.current = datetime(2026, 5, 3, 12, 0, tzinfo=UTC)
 
     def now(self) -> datetime:
         return self.current
@@ -41,7 +46,7 @@ class FakeIncidentEmitter:
     def configured(self) -> bool:
         return True
 
-    def send(self, alert, *, detected_at):
+    def send(self, alert: object, *, detected_at: object) -> None:
         self.calls.append((alert, detected_at))
 
 
@@ -200,7 +205,7 @@ class NotificationButtonTests(TestCase):
         fake_notifier = FakeNotifier()
         notifier = HomelabNotifier(fake_notifier.notify)
         matcher = LogMatcher(("ERROR",))
-        occurred_at = datetime(2026, 5, 3, 4, 12, 32, tzinfo=timezone.utc)
+        occurred_at = datetime(2026, 5, 3, 4, 12, 32, tzinfo=UTC)
         alert = matcher.match(
             container_id="abc",
             container_name="plant-monitor",
@@ -260,7 +265,11 @@ class ServerHelperTests(TestCase):
         self.assertEqual(parse_minutes("-1", 60), 0)
 
     def test_expected_stream_close_matches_container_removal(self) -> None:
-        self.assertTrue(expected_stream_close(RuntimeError("can not get logs from container which is dead or marked for removal")))
+        self.assertTrue(
+            expected_stream_close(
+                RuntimeError("can not get logs from container which is dead or marked for removal")
+            )
+        )
         self.assertFalse(expected_stream_close(RuntimeError("connection reset by peer")))
 
 
@@ -329,7 +338,12 @@ class ServerEndpointTests(TestCase):
             self.assertEqual(response.headers.get_content_type(), "application/json")
 
         self.assertEqual(body["openapi"], "3.1.0")
-        self.assertEqual(body["paths"]["/health"]["get"]["responses"]["200"]["description"], "Service health")
-        self.assertEqual(body["paths"]["/docs"]["get"]["responses"]["200"]["description"], "Service documentation")
+        self.assertEqual(
+            body["paths"]["/health"]["get"]["responses"]["200"]["description"], "Service health"
+        )
+        self.assertEqual(
+            body["paths"]["/docs"]["get"]["responses"]["200"]["description"],
+            "Service documentation",
+        )
         self.assertEqual(body["paths"]["/v1/suppress"]["get"]["security"], [{"ActionToken": []}])
         self.assertEqual(body["components"]["securitySchemes"]["ActionToken"]["type"], "apiKey")

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from pathlib import Path
-
 
 DEFAULT_PATTERNS = ("ERROR", "WARN", "WARNING", "FATAL", "PANIC", "Traceback", "Exception")
 
@@ -32,18 +31,32 @@ class Config:
     log_level: str
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         return cls(
-            state_path=Path(os.environ.get("LOG_WATCHER_STATE_PATH", "/app/state/log-watcher-state.json")),
-            match_patterns=parse_csv(os.environ.get("LOG_WATCHER_MATCH_PATTERNS"), DEFAULT_PATTERNS),
-            ignored_containers=parse_csv(os.environ.get("LOG_WATCHER_IGNORED_CONTAINERS"), ("homelab-log-watcher",)),
-            fingerprint_cooldown_seconds=parse_int("LOG_WATCHER_FINGERPRINT_COOLDOWN_SECONDS", 86400),
+            state_path=Path(
+                os.environ.get("LOG_WATCHER_STATE_PATH", "/app/state/log-watcher-state.json")
+            ),
+            match_patterns=parse_csv(
+                os.environ.get("LOG_WATCHER_MATCH_PATTERNS"), DEFAULT_PATTERNS
+            ),
+            ignored_containers=parse_csv(
+                os.environ.get("LOG_WATCHER_IGNORED_CONTAINERS"), ("homelab-log-watcher",)
+            ),
+            fingerprint_cooldown_seconds=parse_int(
+                "LOG_WATCHER_FINGERPRINT_COOLDOWN_SECONDS", 86400
+            ),
             global_window_seconds=parse_int("LOG_WATCHER_GLOBAL_WINDOW_SECONDS", 3600),
             global_max_notifications=parse_int("LOG_WATCHER_GLOBAL_MAX_NOTIFICATIONS", 1),
-            phone_notifications_enabled=parse_bool(os.environ.get("LOG_WATCHER_PHONE_NOTIFICATIONS_ENABLED"), True),
+            phone_notifications_enabled=parse_bool(
+                os.environ.get("LOG_WATCHER_PHONE_NOTIFICATIONS_ENABLED"), True
+            ),
             incident_cooldown_seconds=parse_int("LOG_WATCHER_INCIDENT_COOLDOWN_SECONDS", 86400),
-            incident_webhook_url=parse_optional_str(os.environ.get("LOG_WATCHER_INCIDENT_WEBHOOK_URL")),
-            incident_webhook_token=parse_optional_str(os.environ.get("LOG_WATCHER_INCIDENT_WEBHOOK_TOKEN")),
+            incident_webhook_url=parse_optional_str(
+                os.environ.get("LOG_WATCHER_INCIDENT_WEBHOOK_URL")
+            ),
+            incident_webhook_token=parse_optional_str(
+                os.environ.get("LOG_WATCHER_INCIDENT_WEBHOOK_TOKEN")
+            ),
             startup_backfill_seconds=parse_int("LOG_WATCHER_STARTUP_BACKFILL_SECONDS", 30),
             public_url=parse_optional_str(os.environ.get("LOG_WATCHER_PUBLIC_URL")),
             action_token=parse_optional_str(os.environ.get("LOG_WATCHER_ACTION_TOKEN")),

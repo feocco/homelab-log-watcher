@@ -17,10 +17,27 @@ dependencies = [
 test = [
   "pytest>=8,<9",
 ]
+lint = [
+  "ruff>=0.17.6,<0.18",
+  "pyright>=1.1.414,<1.2",
+]
 
 [project.scripts]
 homelab-log-watcher = "homelab_log_watcher.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["homelab_log_watcher*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["homelab_log_watcher", "tests", ".cursor/skills/verify-homelab-log-watcher"]
+
+[tool.pyright]
+include = ["homelab_log_watcher", "tests", ".cursor/skills/verify-homelab-log-watcher"]
+exclude = [".venv", "**/__pycache__"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+venvPath = "."
+venv = ".venv"
 
