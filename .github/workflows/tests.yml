@@ -23,13 +23,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install test dependencies
-        run: |
-          python -m venv .venv
-          ./.venv/bin/python -m pip install -e ".[test]"
-
       - name: Run tests
-        run: ./.venv/bin/pytest -q
+        run: scripts/verify --job test
 
   lint:
     runs-on: ubuntu-latest
@@ -45,20 +40,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install lint dependencies
-        run: |
-          python -m venv .venv
-          # Pyright includes tests/. Pytest comes from the test extra.
-          ./.venv/bin/python -m pip install -e ".[test,lint]"
-
-      - name: Ruff
-        run: ./.venv/bin/ruff check .
-
-      - name: Ruff format
-        run: ./.venv/bin/ruff format --check .
-
-      - name: Pyright
-        run: ./.venv/bin/pyright
+      - name: Ruff, ruff format and pyright
+        run: scripts/verify --job lint
 
   verify:
     runs-on: ubuntu-latest
@@ -74,10 +57,5 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install test dependencies
-        run: |
-          python -m venv .venv
-          ./.venv/bin/python -m pip install -e ".[test]"
-
       - name: Verify the watcher
-        run: ./.venv/bin/python .cursor/skills/verify-homelab-log-watcher/verify.py
+        run: scripts/verify --job verify-skill

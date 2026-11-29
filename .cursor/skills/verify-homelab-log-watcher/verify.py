@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[3]
-PYTHON = ROOT / ".venv" / "bin" / "python"
+PYTHON = Path(sys.executable)
 API_VERSION = "1.44"
 PLANT_ID = "a" * 64
 IGNORED_ID = "b" * 64
@@ -463,7 +463,7 @@ class Run:
 
     def launch(self) -> None:
         if not PYTHON.is_file():
-            raise VerifyFailure(f"missing venv python at {PYTHON}")
+            raise VerifyFailure(f"missing python at {PYTHON}")
         self.docker_server = DockerServer(self.docker_state)
         self.broker_server = BrokerServer(self.broker_state)
         self.incident_server = IncidentServer(self.incident_state)

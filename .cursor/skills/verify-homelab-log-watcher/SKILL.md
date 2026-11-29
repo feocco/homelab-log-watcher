@@ -17,7 +17,7 @@ production tokens.
 
 ## Launch
 
-From the repo root, with `.venv` installed by `pip install -e ".[test]"`:
+From the repo root, `scripts/verify --job verify-skill` installs the package into a fresh venv and runs it. By hand, with `.venv` installed by `pip install -e ".[test]"`:
 
 ```bash
 ./.venv/bin/python .cursor/skills/verify-homelab-log-watcher/verify.py
@@ -31,7 +31,7 @@ scratch directory, and starts three fakes.
 - A broker fake for `POST /v1/notify/joe`.
 - An incident fake for `POST /v1/incidents`.
 
-It then starts `./.venv/bin/python -m homelab_log_watcher` with generated
+It then starts `-m homelab_log_watcher` under the interpreter that runs `verify.py`, with generated
 tokens, `DOCKER_HOST=tcp://127.0.0.1:<port>`, and `SERVICE_HOST=127.0.0.1`.
 The child environment lists only `PATH`, `HOME`, `LANG`, `PYTHONPATH`, the
 loopback URLs, and the generated tokens.
