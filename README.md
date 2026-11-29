@@ -167,3 +167,22 @@ Docs and schema:
 open http://localhost:8093/docs
 curl http://localhost:8093/openapi.json
 ```
+
+## Checks
+
+```bash
+scripts/verify            # test, lint and the verify skill, the same commands CI runs
+scripts/verify --job lint # one job; --list prints them
+```
+
+`scripts/verify` installs `.[test,lint]` into a fresh venv (CI uses `.venv`),
+so a local pass means CI passes. Every CI check job has one run step:
+`scripts/verify --job NAME`, and `tests/test_ci_workflows.py` keeps it that
+way.
+
+Before `git push` or `gh pr create` in a Cursor session, the shared
+feocco/eng-gates hook (`.cursor/hooks/pre-pr-gate`, pinned in
+`.cursor/hooks/eng-gates.lock`) runs `scripts/verify` on the committed tree
+and checks the PR body with `scripts/check-pr-evidence --body-file`. Edit the
+hook in eng-gates, not here. `scripts/install-hooks` adds the same gate as a
+git pre-push hook.

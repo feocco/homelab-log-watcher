@@ -27,13 +27,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install test dependencies
-        run: |
-          python -m venv .venv
-          ./.venv/bin/python -m pip install -e ".[test]"
-
       - name: Run tests
-        run: ./.venv/bin/pytest -q
+        run: scripts/verify --job test
 
   build:
     needs: test
