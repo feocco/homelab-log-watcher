@@ -7,6 +7,7 @@ import sys
 import docker
 
 from .config import Config
+from .outbox import IncidentOutbox
 from .server import SuppressionServer
 from .state import StateStore
 from .watcher import AlertProcessor, DockerLogWatcher, HomelabNotifier, IncidentEmitter, LogMatcher
@@ -39,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     incident_emitter = IncidentEmitter(
         webhook_url=config.incident_webhook_url,
         token=config.incident_webhook_token,
+        outbox=IncidentOutbox(config.state_path.with_name("incident-outbox.sqlite3")),
     )
+    incident_emitter.start_outbox_drainer()
     processor = AlertProcessor(
         config=config, state=state, notifier=notifier, incident_emitter=incident_emitter
     )

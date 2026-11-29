@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from .config import Config
 from .fingerprint import clean_line, fingerprint, normalize_line
+from .outbox import IncidentOutbox, describe, retryable
 from .state import StateStore, utc_now
 
 LOGGER = logging.getLogger("homelab-log-watcher")
@@ -186,37 +187,44 @@ class IncidentEmitter:
         webhook_url: str | None,
         token: str | None,
         timeout_seconds: float = 5.0,
+        outbox: IncidentOutbox | None = None,
+        now_func: Callable[[], datetime] | None = None,
     ) -> None:
         self.webhook_url = webhook_url
         self.token = token
         self.timeout_seconds = timeout_seconds
+        self.outbox = outbox
+        self.now_func = now_func or utc_now
 
     def configured(self) -> bool:
         return self.webhook_url is not None
 
-    def send(self, alert: Alert, *, detected_at: datetime) -> None:
+    def send(self, alert: Alert, *, detected_at: datetime) -> str:
+        """Posts the incident. Returns "sent", or "queued" when a retryable failure
+        put it in the durable outbox. Raises only for non-retryable failures."""
+        if self.webhook_url is None:
+            return "skipped"
+        body = incident_body(alert, detected_at=detected_at)
+        try:
+            self.post(body)
+        except Exception as exc:
+            if self.outbox is None or not retryable(exc):
+                raise
+            self.outbox.enqueue(
+                fingerprint=alert.fingerprint, body=body, now=self.now_func(), error=describe(exc)
+            )
+            LOGGER.warning(
+                "Queued incident webhook for %s fingerprint=%s after %s",
+                alert.container_name,
+                alert.fingerprint[:12],
+                describe(exc),
+            )
+            return "queued"
+        return "sent"
+
+    def post(self, body: bytes) -> None:
         if self.webhook_url is None:
             return
-
-        body = json.dumps(
-            {
-                "version": 1,
-                "source": "homelab-log-watcher",
-                "detected_at": format_timestamp(detected_at),
-                "incident": {
-                    "container_id": alert.container_id,
-                    "container_name": alert.container_name,
-                    "image": alert.image,
-                    "severity": alert.severity,
-                    "matched_pattern": alert.matched_pattern,
-                    "line": truncate(alert.line, 2000),
-                    "normalized_line": alert.normalized_line,
-                    "fingerprint": alert.fingerprint,
-                    "occurred_at": format_timestamp(alert.occurred_at),
-                },
-            },
-            sort_keys=True,
-        ).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
@@ -224,11 +232,54 @@ class IncidentEmitter:
         with urlopen(request, timeout=self.timeout_seconds) as response:
             response.read()
 
+    def drain_outbox(self) -> tuple[int, int]:
+        if self.outbox is None or self.webhook_url is None:
+            return 0, 0
+        return self.outbox.drain(self.post, self.now_func())
+
+    def start_outbox_drainer(self, interval_seconds: float = 15) -> threading.Thread | None:
+        if self.outbox is None:
+            return None
+
+        def loop() -> None:
+            while True:
+                try:
+                    self.drain_outbox()
+                except Exception:
+                    LOGGER.exception("Incident outbox drain failed")
+                time.sleep(interval_seconds)
+
+        thread = threading.Thread(target=loop, name="incident-outbox", daemon=True)
+        thread.start()
+        return thread
+
+
+def incident_body(alert: Alert, *, detected_at: datetime) -> bytes:
+    return json.dumps(
+        {
+            "version": 1,
+            "source": "homelab-log-watcher",
+            "detected_at": format_timestamp(detected_at),
+            "incident": {
+                "container_id": alert.container_id,
+                "container_name": alert.container_name,
+                "image": alert.image,
+                "severity": alert.severity,
+                "matched_pattern": alert.matched_pattern,
+                "line": truncate(alert.line, 2000),
+                "normalized_line": alert.normalized_line,
+                "fingerprint": alert.fingerprint,
+                "occurred_at": format_timestamp(alert.occurred_at),
+            },
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+
 
 class IncidentSink(Protocol):
     def configured(self) -> bool: ...
 
-    def send(self, alert: Alert, *, detected_at: datetime) -> None: ...
+    def send(self, alert: Alert, *, detected_at: datetime) -> str | None: ...
 
 
 class AlertProcessor:
@@ -352,11 +403,13 @@ class AlertProcessor:
             )
             return
         try:
-            self.incident_emitter.send(alert, detected_at=now)
+            outcome = self.incident_emitter.send(alert, detected_at=now)
         except Exception:
             LOGGER.exception("Failed to send incident webhook")
             return
         self.state.mark_incident_sent(alert.fingerprint, now)
+        if outcome == "queued":
+            return
         LOGGER.info(
             "Sent incident webhook for %s fingerprint=%s",
             alert.container_name,
