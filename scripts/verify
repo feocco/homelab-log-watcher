@@ -20,6 +20,7 @@ LOCAL_JOBS=(test lint verify-skill)
 ALL_JOBS=(test lint verify-skill)
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
+# shellcheck source=verify-venv.sh
 source "${ROOT}/scripts/verify-venv.sh"
 
 pick_python() {
