@@ -200,8 +200,6 @@ class IncidentEmitter:
         return self.webhook_url is not None
 
     def send(self, alert: Alert, *, detected_at: datetime) -> str:
-        """Posts the incident. Returns "sent", or "queued" when a retryable failure
-        put it in the durable outbox. Raises only for non-retryable failures."""
         if self.webhook_url is None:
             return "skipped"
         body = incident_body(alert, detected_at=detected_at)

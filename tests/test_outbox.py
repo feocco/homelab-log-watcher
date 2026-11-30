@@ -26,8 +26,6 @@ class Clock:
 
 
 class FlakyAgent:
-    """An SRE agent stand-in that answers with the queued status codes, then 200."""
-
     def __init__(self, statuses: list[int]) -> None:
         self.statuses = statuses
         self.received: list[dict] = []
@@ -95,7 +93,6 @@ class OutboxTests(TestCase):
         self.assertEqual(emitter.send(alert(), detected_at=self.clock.now()), "queued")
         self.assertEqual(agent.received, [])
 
-        # A restart keeps the queue: reopen it from the same file.
         reopened = IncidentEmitter(
             webhook_url=agent.url,
             token="t",
