@@ -1,5 +1,3 @@
-"""Durable queue for incident webhooks the SRE agent did not accept."""
-
 from __future__ import annotations
 
 import logging
@@ -106,7 +104,6 @@ class IncidentOutbox:
             )
 
     def drain(self, post: Callable[[bytes], None], now: datetime) -> tuple[int, int]:
-        """Retries due items. Returns (delivered, dropped)."""
         delivered = dropped = 0
         for item in self.due(now):
             if (now - item.queued_at).total_seconds() > self.max_age_seconds:

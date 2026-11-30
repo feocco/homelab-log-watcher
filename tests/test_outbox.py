@@ -26,8 +26,6 @@ class Clock:
 
 
 class FlakyAgent:
-    """An SRE agent stand-in that answers with the queued status codes, then 200."""
-
     def __init__(self, statuses: list[int]) -> None:
         self.statuses = statuses
         self.received: list[dict] = []
