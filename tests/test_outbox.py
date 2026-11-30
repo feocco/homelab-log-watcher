@@ -93,6 +93,7 @@ class OutboxTests(TestCase):
         self.assertEqual(emitter.send(alert(), detected_at=self.clock.now()), "queued")
         self.assertEqual(agent.received, [])
 
+        # A restart keeps the queue: reopen it from the same file.
         reopened = IncidentEmitter(
             webhook_url=agent.url,
             token="t",
